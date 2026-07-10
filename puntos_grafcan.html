@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Puntos replanteo sobre GRAFCAN</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    html, body, #map { height: 100%; margin: 0; font-family: Arial, Helvetica, sans-serif; }
+    .toolbar { position: absolute; z-index: 1000; top: 12px; left: 56px; display: flex; gap: 8px; align-items: center; background: rgba(255,255,255,.95); border: 1px solid #c8ced3; border-radius: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.18); padding: 7px; }
+    .toolbar button { border: 1px solid #777; background: #fff; border-radius: 4px; padding: 7px 10px; font-size: 13px; font-weight: 700; cursor: pointer; }
+    .toolbar button.active { background: #d71920; border-color: #a70f15; color: #fff; }
+    .toolbar span { color: #333; font-size: 12px; }
+    .panel { position: absolute; z-index: 1000; left: 12px; bottom: 18px; width: min(440px, calc(100vw - 24px)); max-height: 42vh; overflow: auto; background: rgba(255,255,255,.94); border: 1px solid #c8ced3; box-shadow: 0 6px 20px rgba(0,0,0,.18); border-radius: 6px; }
+    .panel header { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 10px; font-size: 14px; font-weight: 700; border-bottom: 1px solid #d9dee2; background: #f3f6f8; }
+    .panel button { border: 1px solid #9ea7ae; background: #fff; border-radius: 4px; padding: 4px 7px; cursor: pointer; font-size: 12px; }
+    table { border-collapse: collapse; width: 100%; font-size: 12px; }
+    th, td { padding: 5px 7px; border-bottom: 1px solid #e2e6e9; text-align: right; white-space: nowrap; }
+    th:first-child, td:first-child { text-align: left; font-weight: 700; }
+    .point-label, .calc-label { background: #fff; border: 1px solid #222; color: #111; border-radius: 4px; padding: 3px 6px; box-shadow: 0 2px 8px rgba(0,0,0,.25); font-size: 12px; font-weight: 700; line-height: 1.2; white-space: nowrap; }
+    .calc-label { background: #fff7d1; border-color: #7a5d00; }
+    .legend { background: rgba(255,255,255,.94); padding: 7px 9px; border: 1px solid #c8ced3; border-radius: 5px; font-size: 12px; line-height: 1.35; }
+    .modal-backdrop { position: absolute; inset: 0; z-index: 1600; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,.35); padding: 16px; }
+    .modal { width: min(620px, 100%); max-height: 86vh; overflow: auto; background: #fff; border-radius: 8px; box-shadow: 0 14px 42px rgba(0,0,0,.35); border: 1px solid #c8ced3; }
+    .modal header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; background: #f3f6f8; border-bottom: 1px solid #d9dee2; font-weight: 700; }
+    .modal .content { padding: 14px 16px; font-size: 14px; line-height: 1.45; }
+    .modal ol { margin-top: 8px; padding-left: 22px; }
+    .modal li { margin: 8px 0; }
+    .modal button { border: 1px solid #777; background: #fff; border-radius: 4px; padding: 6px 10px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+
+  <div class="toolbar">
+    <button type="button" id="drawPoint">Dibujar punto</button>
+    <button type="button" id="clearDrawn">Borrar dibujados</button>
+    <button type="button" id="openInstructions">Instrucciones</button>
+    <span id="drawHint">Activa y toca en la ortofoto</span>
+  </div>
+
+  <section class="panel" id="dataPanel">
+    <header><span>Puntos: cota y excavacion hasta cota 40</span><button type="button" id="toggleTable">Ocultar</button></header>
+    <table><thead><tr><th>Punto</th><th>X</th><th>Y</th><th>Z</th><th>Excavar</th></tr></thead><tbody id="pointRows"></tbody></table>
+  </section>
+
+  <div class="modal-backdrop" id="instructionsModal">
+    <div class="modal">
+      <header><span>Como usar este visor</span><button type="button" id="closeInstructions">Cerrar</button></header>
+      <div class="content">
+        <ol>
+          <li>Espera a que cargue la ortofoto de GRAFCAN. Puedes acercarte con la rueda del raton o con los botones + y -.</li>
+          <li>Los puntos rojos son los puntos fijos del replanteo. La etiqueta muestra el nombre, la cota natural estimada y lo que hay que excavar para llegar a cota 40.</li>
+          <li>Para calcular un punto nuevo, pulsa <strong>Dibujar punto</strong>. El boton se pone rojo y el cursor cambia.</li>
+          <li>Haz clic en cualquier lugar de la ortofoto. Aparecera un punto amarillo con la cota natural interpolada desde la nube de puntos y la excavacion necesaria hasta cota 40.</li>
+          <li>Puedes crear varios puntos amarillos seguidos. Para salir del modo dibujo, vuelve a pulsar <strong>Dibujar punto</strong>.</li>
+          <li>El boton <strong>Borrar dibujados</strong> elimina solamente los puntos amarillos que hayas creado; los puntos fijos rojos no se borran.</li>
+          <li>Si haces clic sobre un punto dibujado, se abre una ficha con coordenadas UTM, cota, excavacion y distancias a P1, P2, P3 y P4 con dos decimales.</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const points = [
+      {
+            "name": "P1",
+            "x": 330837.9816,
+            "y": 3105517.7254,
+            "z": 51.612,
+            "diff40": 11.612
+      },
+      {
+            "name": "P2",
+            "x": 330853.5077,
+            "y": 3105514.2979,
+            "z": 51.641,
+            "diff40": 11.641
+      },
+      {
+            "name": "P3",
+            "x": 330840.6384,
+            "y": 3105456.0015,
+            "z": 48.451,
+            "diff40": 8.451
+      },
+      {
+            "name": "P4",
+            "x": 330825.1122,
+            "y": 3105459.429,
+            "z": 48.547,
+            "diff40": 8.547
+      },
+      {
+            "name": "R1",
+            "x": 330832.7319,
+            "y": 3105494.4089,
+            "z": 49.792,
+            "diff40": 9.792
+      },
+      {
+            "name": "R2",
+            "x": 330827.9658,
+            "y": 3105495.461,
+            "z": 49.594,
+            "diff40": 9.594
+      }
+];
+    const topoPoints = [{"x":330829.911,"y":3105443.0654,"z":48.823},{"x":330834.4606,"y":3105443.0288,"z":48.791},{"x":330839.9737,"y":3105442.9844,"z":48.719},{"x":330843.9626,"y":3105442.9088,"z":48.701},{"x":330844.5987,"y":3105443.2534,"z":48.644},{"x":330845.7811,"y":3105444.2273,"z":48.633},{"x":330846.7549,"y":3105445.3077,"z":48.644},{"x":330847.7565,"y":3105446.8404,"z":48.667},{"x":330848.4061,"y":3105448.1742,"z":48.725},{"x":330849.1838,"y":3105450.2248,"z":48.663},{"x":330849.5614,"y":3105451.6295,"z":48.802},{"x":330849.683,"y":3105456.1166,"z":48.821},{"x":330849.7636,"y":3105459.2375,"z":48.966},{"x":330850.0361,"y":3105463.8557,"z":49.156},{"x":330850.5161,"y":3105468.6615,"z":49.347},{"x":330850.8269,"y":3105471.6338,"z":49.508},{"x":330851.4674,"y":3105475.2482,"z":49.636},{"x":330852.592,"y":3105479.4839,"z":49.911},{"x":330854.0201,"y":3105484.825,"z":50.228},{"x":330855.9215,"y":3105491.7632,"z":50.634},{"x":330857.7578,"y":3105498.8423,"z":51.052},{"x":330859.1154,"y":3105503.9464,"z":51.303},{"x":330860.0695,"y":3105507.4172,"z":51.561},{"x":330861.7023,"y":3105513.4923,"z":51.926},{"x":330863.3862,"y":3105519.9437,"z":52.413},{"x":330864.8329,"y":3105524.9676,"z":52.783},{"x":330865.5908,"y":3105527.7924,"z":52.981},{"x":330868.4428,"y":3105528.3851,"z":52.918},{"x":330866.6552,"y":3105522.0093,"z":52.429},{"x":330864.7793,"y":3105515.0616,"z":51.912},{"x":330862.9929,"y":3105508.3676,"z":51.448},{"x":330861.4458,"y":3105502.7142,"z":51.081},{"x":330860.08,"y":3105497.5534,"z":50.737},{"x":330858.8731,"y":3105493.0551,"z":50.527},{"x":330857.6303,"y":3105488.4337,"z":50.281},{"x":330856.4415,"y":3105483.907,"z":50.004},{"x":330855.3235,"y":3105479.672,"z":49.748},{"x":330853.8434,"y":3105474.1071,"z":49.471},{"x":330853.4947,"y":3105471.9164,"z":49.345},{"x":330853.0524,"y":3105468.6503,"z":49.235},{"x":330852.7576,"y":3105465.3757,"z":49.103},{"x":330852.509,"y":3105461.8976,"z":48.972},{"x":330852.3216,"y":3105458.8127,"z":48.864},{"x":330852.2239,"y":3105454.6361,"z":48.726},{"x":330852.2893,"y":3105451.1011,"z":48.577},{"x":330852.3223,"y":3105448.0308,"z":48.481},{"x":330852.0837,"y":3105445.6173,"z":48.414},{"x":330851.3339,"y":3105443.6672,"z":48.388},{"x":330850.2594,"y":3105442.3648,"z":48.41},{"x":330848.4744,"y":3105440.6882,"z":48.411},{"x":330846.512,"y":3105439.5061,"z":48.447},{"x":330844.9741,"y":3105438.973,"z":48.483},{"x":330844.1172,"y":3105438.7996,"z":48.514},{"x":330843.571,"y":3105438.7014,"z":48.531},{"x":330838.2107,"y":3105438.8049,"z":48.478},{"x":330832.6929,"y":3105438.8524,"z":48.516},{"x":330831.5779,"y":3105439.0954,"z":48.539},{"x":330830.7975,"y":3105439.8489,"z":48.541},{"x":330830.204,"y":3105440.7227,"z":48.57},{"x":330829.7276,"y":3105443.0946,"z":48.583},{"x":330829.6452,"y":3105443.6053,"z":48.581},{"x":330825.5531,"y":3105443.6385,"z":48.724},{"x":330825.6977,"y":3105442.5757,"z":48.617},{"x":330825.6615,"y":3105441.9763,"z":48.603},{"x":330825.4645,"y":3105441.458,"z":48.596},{"x":330825.1171,"y":3105441.0817,"z":48.607},{"x":330824.5501,"y":3105440.792,"z":48.566},{"x":330823.6475,"y":3105440.5482,"z":48.526},{"x":330820.9553,"y":3105439.9865,"z":48.404},{"x":330840.7869,"y":3105439.0365,"z":48.633},{"x":330840.9853,"y":3105440.1767,"z":48.633},{"x":330842.1255,"y":3105439.9782,"z":48.633},{"x":330841.9271,"y":3105438.838,"z":48.633},{"x":330833.8751,"y":3105438.9931,"z":48.684},{"x":330832.7554,"y":3105438.9036,"z":48.684},{"x":330832.6659,"y":3105440.0233,"z":48.684},{"x":330833.7856,"y":3105440.1128,"z":48.684},{"x":330849.3863,"y":3105441.8933,"z":48.523},{"x":330848.7144,"y":3105442.8964,"z":48.523},{"x":330849.7176,"y":3105443.5683,"z":48.523},{"x":330850.3895,"y":3105442.5652,"z":48.523},{"x":330852.0426,"y":3105450.3399,"z":48.7},{"x":330850.8107,"y":3105450.5474,"z":48.7},{"x":330851.0182,"y":3105451.7793,"z":48.7},{"x":330852.2501,"y":3105451.5718,"z":48.7},{"x":330852.1792,"y":3105461.2676,"z":49.039},{"x":330850.9911,"y":3105461.5951,"z":49.039},{"x":330851.3186,"y":3105462.7831,"z":49.039},{"x":330852.5066,"y":3105462.4557,"z":49.039},{"x":330853.1477,"y":3105471.3231,"z":49.451},{"x":330851.9581,"y":3105471.6777,"z":49.451},{"x":330852.3127,"y":3105472.8672,"z":49.451},{"x":330853.5023,"y":3105472.5126,"z":49.451},{"x":330855.3904,"y":3105480.9938,"z":49.956},{"x":330854.35,"y":3105481.4155,"z":49.956},{"x":330854.7717,"y":3105482.4559,"z":49.956},{"x":330855.8121,"y":3105482.0342,"z":49.956},{"x":330857.9401,"y":3105490.6143,"z":50.527},{"x":330856.8219,"y":3105491.1064,"z":50.527},{"x":330857.3139,"y":3105492.2246,"z":50.527},{"x":330858.4321,"y":3105491.7325,"z":50.527},{"x":330860.5282,"y":3105500.2716,"z":51.053},{"x":330859.5024,"y":3105500.6673,"z":51.053},{"x":330859.8981,"y":3105501.6931,"z":51.053},{"x":330860.9239,"y":3105501.2974,"z":51.053},{"x":330863.105,"y":3105509.967,"z":51.637},{"x":330862.1335,"y":3105510.436,"z":51.637},{"x":330862.6025,"y":3105511.4075,"z":51.637},{"x":330863.574,"y":3105510.9385,"z":51.637},{"x":330865.7267,"y":3105519.5538,"z":52.357},{"x":330864.7297,"y":3105519.959,"z":52.357},{"x":330865.135,"y":3105520.9559,"z":52.357},{"x":330866.1319,"y":3105520.5507,"z":52.357},{"x":330868.2992,"y":3105529.1259,"z":53.136},{"x":330867.2275,"y":3105529.6925,"z":53.136},{"x":330867.7941,"y":3105530.7641,"z":53.136},{"x":330868.8657,"y":3105530.1976,"z":53.136},{"x":330861.2592,"y":3105506.4861,"z":51.452},{"x":330861.3808,"y":3105506.9787,"z":51.452},{"x":330861.8733,"y":3105506.8571,"z":51.452},{"x":330861.7517,"y":3105506.3645,"z":51.452},{"x":330866.4662,"y":3105525.8647,"z":52.747},{"x":330866.6204,"y":3105526.3347,"z":52.747},{"x":330867.0904,"y":3105526.1805,"z":52.747},{"x":330866.9363,"y":3105525.7105,"z":52.747},{"x":330856.7998,"y":3105487.0639,"z":50.328},{"x":330856.2398,"y":3105487.1151,"z":50.328},{"x":330856.291,"y":3105487.6751,"z":50.328},{"x":330856.851,"y":3105487.6239,"z":50.328},{"x":330850.8874,"y":3105455.5773,"z":48.886},{"x":330851.387,"y":3105455.6257,"z":48.886},{"x":330851.4354,"y":3105455.1261,"z":48.886},{"x":330850.9357,"y":3105455.0777,"z":48.886},{"x":330851.1135,"y":3105452.6776,"z":48.808},{"x":330850.2118,"y":3105445.5172,"z":48.528},{"x":330849.5957,"y":3105445.6644,"z":48.528},{"x":330849.7429,"y":3105446.2805,"z":48.528},{"x":330850.359,"y":3105446.1333,"z":48.528},{"x":330848.3382,"y":3105446.8594,"z":48.649},{"x":330851.0126,"y":3105449.6454,"z":48.654},{"x":330851.5452,"y":3105449.6305,"z":48.654},{"x":330851.5303,"y":3105449.0978,"z":48.654},{"x":330850.9976,"y":3105449.1127,"z":48.654},{"x":330843.7648,"y":3105442.3881,"z":48.657},{"x":330839.9005,"y":3105440.0017,"z":48.644},{"x":330840.2982,"y":3105439.9508,"z":48.644},{"x":330840.2473,"y":3105439.5531,"z":48.644},{"x":330839.8496,"y":3105439.604,"z":48.644},{"x":330843.699,"y":3105437.9555,"z":48.45},{"x":330859.4983,"y":3105447.0946,"z":48.44},{"x":330858.4226,"y":3105450.6303,"z":48.55},{"x":330858.1909,"y":3105455.7756,"z":48.714},{"x":330858.5276,"y":3105462.4559,"z":48.99},{"x":330859.0493,"y":3105468.2075,"z":49.315},{"x":330859.3519,"y":3105471.1123,"z":49.371},{"x":330859.6297,"y":3105472.8935,"z":49.454},{"x":330860.3769,"y":3105475.8583,"z":49.621},{"x":330862.9715,"y":3105485.52,"z":50.122},{"x":330865.0548,"y":3105493.1525,"z":50.536},{"x":330867.5664,"y":3105502.32,"z":51.006},{"x":330874.8158,"y":3105529.4215,"z":53.228},{"x":330855.5249,"y":3105447.5096,"z":48.367},{"x":341295.6707,"y":3108942.2864,"z":579.239},{"x":330865.9397,"y":3105528.2203,"z":53.015},{"x":330865.6169,"y":3105527.8917,"z":52.957},{"x":330870.0398,"y":3105544.2345,"z":54.48},{"x":330842.1255,"y":3105439.9782,"z":48.661},{"x":330832.6659,"y":3105440.0233,"z":48.729},{"x":330849.7176,"y":3105443.5683,"z":48.519},{"x":330851.0182,"y":3105451.7793,"z":49.049},{"x":330851.3186,"y":3105462.7831,"z":49.144},{"x":330852.3127,"y":3105472.8672,"z":49.54},{"x":330854.7717,"y":3105482.4559,"z":50.038},{"x":330857.3139,"y":3105492.2246,"z":50.636},{"x":330859.8981,"y":3105501.6931,"z":51.148},{"x":330862.6025,"y":3105511.4075,"z":51.796},{"x":330865.135,"y":3105520.9559,"z":52.485},{"x":330867.7941,"y":3105530.7641,"z":53.257},{"x":330865.7908,"y":3105526.3197,"z":52.897},{"x":330860.4182,"y":3105506.7286,"z":51.476},{"x":330861.8733,"y":3105506.8571,"z":51.466},{"x":330867.0904,"y":3105526.1805,"z":52.857},{"x":330856.291,"y":3105487.6751,"z":50.391},{"x":330855.3499,"y":3105487.6514,"z":50.361},{"x":330856.3422,"y":3105486.3136,"z":50.277},{"x":330852.8798,"y":3105480.008,"z":50.03},{"x":330850.9692,"y":3105467.8914,"z":49.38},{"x":330851.875,"y":3105468.1659,"z":49.334},{"x":330852.3592,"y":3105467.6807,"z":49.308},{"x":330851.4354,"y":3105455.1261,"z":48.864},{"x":330850.8997,"y":3105452.9124,"z":48.82},{"x":330849.789,"y":3105446.2919,"z":48.56},{"x":330849.7429,"y":3105446.2805,"z":48.552},{"x":330848.7151,"y":3105446.7999,"z":48.615},{"x":330850.5648,"y":3105448.3748,"z":48.642},{"x":330851.6865,"y":3105448.3426,"z":48.621},{"x":330851.7021,"y":3105447.0341,"z":48.581},{"x":330850.5497,"y":3105446.9818,"z":48.612},{"x":330849.8313,"y":3105447.639,"z":48.648},{"x":330848.846,"y":3105449.0681,"z":48.738},{"x":330849.0183,"y":3105449.674,"z":48.773},{"x":330848.868,"y":3105449.8109,"z":48.697},{"x":330851.5303,"y":3105449.0978,"z":48.684},{"x":330843.6939,"y":3105441.9911,"z":48.64},{"x":330840.2473,"y":3105439.5531,"z":48.681},{"x":330840.291,"y":3105440.8324,"z":48.645},{"x":330843.9528,"y":3105437.803,"z":48.454},{"x":330875.5696,"y":3105522.5459,"z":52.887},{"x":330862.8676,"y":3105476.0307,"z":50.451},{"x":330820.3667,"y":3105442.7227,"z":48.685},{"x":330819.6826,"y":3105447.1737,"z":48.551},{"x":330818.8072,"y":3105452.6336,"z":48.513},{"x":330818.6558,"y":3105456.0679,"z":48.415},{"x":330818.9106,"y":3105460.7026,"z":48.495},{"x":330819.2489,"y":3105462.9797,"z":48.554},{"x":330819.926,"y":3105466.53,"z":48.544},{"x":330821.1237,"y":3105471.1932,"z":48.6},{"x":330822.086,"y":3105474.4148,"z":48.667},{"x":330823.5457,"y":3105479.7137,"z":48.832},{"x":330825.3437,"y":3105486.1509,"z":48.997},{"x":330826.7762,"y":3105491.2444,"z":49.328},{"x":330828.548,"y":3105497.5246,"z":49.724},{"x":330830.6958,"y":3105505.2579,"z":50.14},{"x":330833.0195,"y":3105513.4718,"z":50.954},{"x":330834.3866,"y":3105518.55,"z":51.709},{"x":330833.7625,"y":3105520.3662,"z":51.612},{"x":330830.3774,"y":3105519.5116,"z":51.888},{"x":330852.2033,"y":3105524.4978,"z":52.279},{"x":330860.6989,"y":3105526.6877,"z":52.06},{"x":330846.1567,"y":3105523.7264,"z":51.814},{"x":330840.2646,"y":3105522.2174,"z":51.803},{"x":330838.5214,"y":3105517.29,"z":51.589},{"x":330837.3053,"y":3105512.9446,"z":51.07},{"x":330835.9005,"y":3105508.4965,"z":50.77},{"x":330834.4186,"y":3105503.4884,"z":50.653},{"x":330833.2856,"y":3105499.4855,"z":50.249},{"x":330831.5714,"y":3105494.4166,"z":49.744},{"x":330830.1947,"y":3105489.5047,"z":49.308},{"x":330828.8679,"y":3105483.944,"z":49.089},{"x":330827.2229,"y":3105477.5193,"z":48.937},{"x":330825.6568,"y":3105469.445,"z":48.722},{"x":330824.3656,"y":3105461.0234,"z":48.591},{"x":330824.2481,"y":3105453.7482,"z":48.496},{"x":330824.4438,"y":3105448.1006,"z":48.485},{"x":330824.6541,"y":3105445.0396,"z":48.535},{"x":330827.5286,"y":3105446.3878,"z":48.515},{"x":330828.6266,"y":3105452.9202,"z":48.421},{"x":330830.0027,"y":3105458.6391,"z":48.489},{"x":330831.7454,"y":3105464.8596,"z":48.542},{"x":330833.8069,"y":3105472.5345,"z":48.853},{"x":330836.2087,"y":3105481.3747,"z":49.171},{"x":330838.7529,"y":3105490.9941,"z":49.733},{"x":330840.989,"y":3105498.8177,"z":50.442},{"x":330842.8523,"y":3105506.092,"z":50.998},{"x":330845.0235,"y":3105512.6738,"z":51.309},{"x":330845.7204,"y":3105518.6685,"z":51.916},{"x":330845.6857,"y":3105521.5718,"z":52.286},{"x":330851.384,"y":3105522.7441,"z":52.371},{"x":330851.2301,"y":3105521.3759,"z":52.42},{"x":330850.8969,"y":3105519.0519,"z":52.006},{"x":330850.3272,"y":3105516.2181,"z":51.615},{"x":330849.5753,"y":3105511.0112,"z":51.218},{"x":330848.9127,"y":3105507.1952,"z":51.153},{"x":330847.3948,"y":3105499.8744,"z":50.758},{"x":330845.2829,"y":3105493.1801,"z":50.114},{"x":330842.9096,"y":3105483.7153,"z":49.556},{"x":330841.296,"y":3105476.7418,"z":49.163},{"x":330839.7884,"y":3105468.813,"z":48.986},{"x":330839.2832,"y":3105461.4426,"z":48.527},{"x":330838.9522,"y":3105454.1355,"z":48.343},{"x":330838.3019,"y":3105447.7364,"z":48.463},{"x":330843.4833,"y":3105449.9524,"z":48.551},{"x":330845.5648,"y":3105458.6078,"z":48.569},{"x":330845.1404,"y":3105473.2072,"z":49.295},{"x":330847.3161,"y":3105484.567,"z":49.738},{"x":330849.7656,"y":3105492.5776,"z":50.118},{"x":330851.9791,"y":3105503.3526,"z":50.943},{"x":330855.2073,"y":3105509.6762,"z":51.28},{"x":330857.4496,"y":3105514.2886,"z":51.782},{"x":330859.8163,"y":3105520.0686,"z":52.003},{"x":330831.7921,"y":3105440.6497,"z":48.632},{"x":330832.0617,"y":3105441.5141,"z":48.661},{"x":330855.8982,"y":3105447.5134,"z":48.39}];
+
+    function utm28nToLatLng(easting, northing) {
+      const a = 6378137.0, f = 1 / 298.257223563, k0 = 0.9996;
+      const e = Math.sqrt(f * (2 - f)), e1sq = e * e / (1 - e * e);
+      const x = easting - 500000.0, y = northing, lonOrigin = -15;
+      const m = y / k0;
+      const mu = m / (a * (1 - e * e / 4 - 3 * Math.pow(e, 4) / 64 - 5 * Math.pow(e, 6) / 256));
+      const e1 = (1 - Math.sqrt(1 - e * e)) / (1 + Math.sqrt(1 - e * e));
+      const fp = mu + (3 * e1 / 2 - 27 * Math.pow(e1, 3) / 32) * Math.sin(2 * mu) + (21 * e1 * e1 / 16 - 55 * Math.pow(e1, 4) / 32) * Math.sin(4 * mu) + (151 * Math.pow(e1, 3) / 96) * Math.sin(6 * mu) + (1097 * Math.pow(e1, 4) / 512) * Math.sin(8 * mu);
+      const sinfp = Math.sin(fp), cosfp = Math.cos(fp), tanfp = Math.tan(fp);
+      const c1 = e1sq * cosfp * cosfp, t1 = tanfp * tanfp;
+      const n1 = a / Math.sqrt(1 - e * e * sinfp * sinfp);
+      const r1 = a * (1 - e * e) / Math.pow(1 - e * e * sinfp * sinfp, 1.5);
+      const d = x / (n1 * k0);
+      const lat = fp - (n1 * tanfp / r1) * (d * d / 2 - (5 + 3 * t1 + 10 * c1 - 4 * c1 * c1 - 9 * e1sq) * Math.pow(d, 4) / 24 + (61 + 90 * t1 + 298 * c1 + 45 * t1 * t1 - 252 * e1sq - 3 * c1 * c1) * Math.pow(d, 6) / 720);
+      const lon = (d - (1 + 2 * t1 + c1) * Math.pow(d, 3) / 6 + (5 - 2 * c1 + 28 * t1 - 3 * c1 * c1 + 8 * e1sq + 24 * t1 * t1) * Math.pow(d, 5) / 120) / cosfp;
+      return [lat * 180 / Math.PI, lonOrigin + lon * 180 / Math.PI];
+    }
+
+    function latLngToUtm28n(latDeg, lonDeg) {
+      const a = 6378137.0, f = 1 / 298.257223563, k0 = 0.9996;
+      const e = Math.sqrt(f * (2 - f));
+      const lat = latDeg * Math.PI / 180, lon = lonDeg * Math.PI / 180, lonOrigin = -15 * Math.PI / 180;
+      const ep2 = e * e / (1 - e * e), n = a / Math.sqrt(1 - e * e * Math.sin(lat) * Math.sin(lat));
+      const t = Math.tan(lat) * Math.tan(lat), c = ep2 * Math.cos(lat) * Math.cos(lat), aa = Math.cos(lat) * (lon - lonOrigin);
+      const m = a * ((1 - e * e / 4 - 3 * Math.pow(e, 4) / 64 - 5 * Math.pow(e, 6) / 256) * lat - (3 * e * e / 8 + 3 * Math.pow(e, 4) / 32 + 45 * Math.pow(e, 6) / 1024) * Math.sin(2 * lat) + (15 * Math.pow(e, 4) / 256 + 45 * Math.pow(e, 6) / 1024) * Math.sin(4 * lat) - (35 * Math.pow(e, 6) / 3072) * Math.sin(6 * lat));
+      const x = k0 * n * (aa + (1 - t + c) * Math.pow(aa, 3) / 6 + (5 - 18 * t + t * t + 72 * c - 58 * ep2) * Math.pow(aa, 5) / 120) + 500000.0;
+      const y = k0 * (m + n * Math.tan(lat) * (aa * aa / 2 + (5 - t + 9 * c + 4 * c * c) * Math.pow(aa, 4) / 24 + (61 - 58 * t + t * t + 600 * c - 330 * ep2) * Math.pow(aa, 6) / 720));
+      return { x, y };
+    }
+
+    function solve3(A, b) {
+      const m = A.map((row, i) => [...row, b[i]]);
+      for (let col = 0; col < 3; col += 1) {
+        let pivot = col;
+        for (let row = col + 1; row < 3; row += 1) if (Math.abs(m[row][col]) > Math.abs(m[pivot][col])) pivot = row;
+        if (Math.abs(m[pivot][col]) < 1e-12) return null;
+        if (pivot !== col) [m[col], m[pivot]] = [m[pivot], m[col]];
+        const div = m[col][col];
+        for (let c = col; c < 4; c += 1) m[col][c] /= div;
+        for (let row = 0; row < 3; row += 1) {
+          if (row === col) continue;
+          const factor = m[row][col];
+          for (let c = col; c < 4; c += 1) m[row][c] -= factor * m[col][c];
+        }
+      }
+      return [m[0][3], m[1][3], m[2][3]];
+    }
+
+    function interpolateNaturalGround(x, y) {
+      const nearest = topoPoints.map((point) => ({ point, d: Math.hypot(point.x - x, point.y - y) })).sort((a, b) => a.d - b.d).slice(0, 10);
+      if (nearest[0].d < 0.02) return { z: nearest[0].point.z, nearest };
+      const A = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], b = [0, 0, 0];
+      nearest.forEach((item) => {
+        const dx = item.point.x - x, dy = item.point.y - y, row = [1, dx, dy], weight = 1 / Math.max(item.d * item.d, 0.25);
+        for (let r = 0; r < 3; r += 1) {
+          for (let c = 0; c < 3; c += 1) A[r][c] += weight * row[r] * row[c];
+          b[r] += weight * row[r] * item.point.z;
+        }
+      });
+      const solution = solve3(A, b);
+      return { z: solution ? solution[0] : nearest[0].point.z, nearest };
+    }
+
+    points.forEach((point) => { const ll = utm28nToLatLng(point.x, point.y); point.lat = ll[0]; point.lng = ll[1]; });
+
+    const map = L.map('map', { zoomControl: true, zoomSnap: 0.25, zoomDelta: 0.5, maxZoom: 24 });
+    const ortofoto = L.tileLayer.wms('https://idecan1.grafcan.es/ServicioWMS/Ortofoto?', { layers: 'Ortofoto', format: 'image/png', transparent: false, version: '1.1.1', maxZoom: 24, maxNativeZoom: 21, attribution: 'GRAFCAN / Gobierno de Canarias' }).addTo(map);
+    const pointLayer = L.layerGroup().addTo(map);
+    const drawnLayer = L.layerGroup().addTo(map);
+    const bounds = [];
+    const fixedIcon = L.divIcon({ className: '', html: '<div style="width:14px;height:14px;background:#e91e36;border:2px solid #fff;border-radius:50%;box-shadow:0 1px 6px rgba(0,0,0,.55);"></div>', iconSize: [18,18], iconAnchor: [9,9] });
+
+    points.forEach((point) => {
+      const marker = L.marker([point.lat, point.lng], { icon: fixedIcon }).addTo(pointLayer);
+      marker.bindTooltip('<div>' + point.name + '</div><div>Z ' + point.z.toFixed(3) + ' m</div><div>Exc. ' + point.diff40.toFixed(3) + ' m</div>', { permanent: true, direction: 'top', offset: [0, -12], className: 'point-label' });
+      marker.bindPopup('<strong>' + point.name + '</strong><br>X: ' + point.x.toFixed(4) + '<br>Y: ' + point.y.toFixed(4) + '<br>Z calculada: ' + point.z.toFixed(3) + ' m<br><strong>Excavar hasta cota 40: ' + point.diff40.toFixed(3) + ' m</strong>');
+      bounds.push([point.lat, point.lng]);
+    });
+
+    let drawMode = false, createdCount = 1;
+    const drawButton = document.getElementById('drawPoint'), drawHint = document.getElementById('drawHint'), clearDrawnButton = document.getElementById('clearDrawn');
+    drawButton.addEventListener('click', () => {
+      drawMode = !drawMode;
+      drawButton.classList.toggle('active', drawMode);
+      drawHint.textContent = drawMode ? 'Haz clic una vez sobre el terreno' : 'Activa y toca en la ortofoto';
+      map.getContainer().style.cursor = drawMode ? 'crosshair' : '';
+    });
+    clearDrawnButton.addEventListener('click', () => {
+      drawnLayer.clearLayers();
+      createdCount = 1;
+    });
+
+    function distancesToFixedCorners(x, y) {
+      return points
+        .filter((point) => ['P1', 'P2', 'P3', 'P4'].includes(point.name))
+        .map((point) => ({ name: point.name, distance: Math.hypot(point.x - x, point.y - y) }));
+    }
+
+    map.on('click', (event) => {
+      if (!drawMode) return;
+      const utm = latLngToUtm28n(event.latlng.lat, event.latlng.lng);
+      const result = interpolateNaturalGround(utm.x, utm.y);
+      const z = result.z, excavation = z - 40, name = 'Nuevo ' + createdCount++;
+      const distances = distancesToFixedCorners(utm.x, utm.y);
+      const distanceHtml = distances.map((item) => item.name + ': ' + item.distance.toFixed(2) + ' m').join('<br>');
+      const dynamicIcon = L.divIcon({ className: '', html: '<div style="width:16px;height:16px;background:#ffd21f;border:2px solid #111;border-radius:50%;box-shadow:0 1px 6px rgba(0,0,0,.55);"></div>', iconSize: [20,20], iconAnchor: [10,10] });
+      const marker = L.marker(event.latlng, { icon: dynamicIcon }).addTo(drawnLayer);
+      marker.bindTooltip('<div>' + name + '</div><div>Z ' + z.toFixed(3) + ' m</div><div>Exc. ' + excavation.toFixed(3) + ' m</div>', { permanent: true, direction: 'top', offset: [0, -12], className: 'calc-label' });
+      marker.bindPopup('<strong>' + name + '</strong><br>X: ' + utm.x.toFixed(4) + '<br>Y: ' + utm.y.toFixed(4) + '<br>Z terreno natural: ' + z.toFixed(3) + ' m<br><strong>Excavar hasta cota 40: ' + excavation.toFixed(3) + ' m</strong><br><br><strong>Distancias para replanteo</strong><br>' + distanceHtml + '<br><br>Punto topografico mas cercano: ' + result.nearest[0].d.toFixed(2) + ' m').openPopup();
+    });
+
+    L.control.layers({ 'GRAFCAN Ortofoto': ortofoto }, { 'Puntos replanteo': pointLayer, 'Puntos dibujados': drawnLayer }, { collapsed: false }).addTo(map);
+    L.control.scale({ imperial: false }).addTo(map);
+    map.fitBounds(bounds, { padding: [72,72], maxZoom: 20 });
+
+    const legend = L.control({ position: 'bottomright' });
+    legend.onAdd = function () { const div = L.DomUtil.create('div', 'legend'); div.innerHTML = '<strong>Sistema de coordenadas</strong><br>Entrada: UTM huso 28N<br>Calculo: nube topografica embebida'; return div; };
+    legend.addTo(map);
+
+    document.getElementById('pointRows').innerHTML = points.map((point) => '<tr><td>' + point.name + '</td><td>' + point.x.toFixed(4) + '</td><td>' + point.y.toFixed(4) + '</td><td>' + point.z.toFixed(3) + '</td><td>' + point.diff40.toFixed(3) + '</td></tr>').join('');
+    const panel = document.getElementById('dataPanel'), button = document.getElementById('toggleTable');
+    button.addEventListener('click', () => { const table = panel.querySelector('table'); const hidden = table.style.display === 'none'; table.style.display = hidden ? '' : 'none'; button.textContent = hidden ? 'Ocultar' : 'Mostrar'; });
+    const modal = document.getElementById('instructionsModal');
+    document.getElementById('openInstructions').addEventListener('click', () => { modal.style.display = 'flex'; });
+    document.getElementById('closeInstructions').addEventListener('click', () => { modal.style.display = 'none'; });
+    modal.addEventListener('click', (event) => { if (event.target === modal) modal.style.display = 'none'; });
+  </script>
+</body>
+</html>
